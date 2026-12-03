@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
+/** Note: there is no database, the file system is the storage **/
 public interface VideoRepository {
 
     Video create(InputStream take) throws IOException;

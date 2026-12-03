@@ -32,6 +32,10 @@ class VideoRepositoryImpl implements VideoRepository {
         this.dataDir = properties.dataDir();
     }
 
+    /**
+     * Saves a submitted Take as a new Video, in its own folder named after a new id.
+     * The returned Video has no Reversed Video yet;
+     */
     @Override
     public Video create(InputStream take) throws IOException {
         String id = UUID.randomUUID().toString();
