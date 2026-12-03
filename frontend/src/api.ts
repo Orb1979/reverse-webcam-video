@@ -16,6 +16,11 @@ export async function submitTake(take: Blob): Promise<Video> {
   return response.json();
 }
 
+export async function listVideos(): Promise<Video[]> {
+  const response = await send('/api/videos', {}, 'The Videos could not be loaded');
+  return response.json();
+}
+
 async function send(path: string, init: RequestInit, failure: string): Promise<Response> {
   const response = await fetch(new URL(path, window.location.origin), init).catch(() => {
     throw new ApiError(`${failure}: the API cannot be reached.`);

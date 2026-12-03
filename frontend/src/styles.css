@@ -45,3 +45,13 @@ button {
 [role='alert'] {
   color: light-dark(#b91c1c, #fca5a5);
 }
+
+.videos {
+  padding: 0;
+  list-style: none;
+}
+
+.videos li {
+  padding-block: 0.75rem;
+  border-bottom: 1px solid gray;
+}
