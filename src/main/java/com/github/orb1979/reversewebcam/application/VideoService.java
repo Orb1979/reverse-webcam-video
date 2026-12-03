@@ -45,7 +45,8 @@ class VideoService implements VideoUseCase {
 
     @Override
     public Path reversedVideo(String id) {
-        if (!find(id).hasReversedVideo()) {
+        Video video = find(id);
+        if (!video.isCompleted()) {
             throw new VideoNotCompletedException(id);
         }
         return videos.reversedVideo(id);

@@ -23,6 +23,7 @@ class VideoRepositoryImpl implements VideoRepository {
 
     private static final String ORIGINAL = "original";
     private static final String REVERSED = "reversed.webm";
+    private static final String CANCELLED = "CANCELLED";
 
     private static final Pattern ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
@@ -41,7 +42,7 @@ class VideoRepositoryImpl implements VideoRepository {
         String id = UUID.randomUUID().toString();
         Path folder = Files.createDirectories(dataDir.resolve(id));
         Files.copy(take, folder.resolve(ORIGINAL));
-        return new Video(id, false);
+        return new Video(id, false, false);
     }
 
     @Override
@@ -70,6 +71,11 @@ class VideoRepositoryImpl implements VideoRepository {
     }
 
     @Override
+    public void markCancelled(String id) throws IOException {
+        Files.write(dataDir.resolve(id).resolve(CANCELLED), new byte[0]);
+    }
+
+    @Override
     public void delete(String id) throws IOException {
         FileSystemUtils.deleteRecursively(dataDir.resolve(id));
     }
@@ -80,7 +86,9 @@ class VideoRepositoryImpl implements VideoRepository {
     }
 
     private Video video(String id) {
-        return new Video(id, Files.isRegularFile(reversedVideo(id)));
+        return new Video(id,
+                Files.isRegularFile(reversedVideo(id)),
+                Files.exists(dataDir.resolve(id).resolve(CANCELLED)));
     }
 
     private FileTime submittedAt(String id) {

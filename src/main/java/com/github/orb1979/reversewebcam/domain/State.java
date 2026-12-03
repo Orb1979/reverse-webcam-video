@@ -4,5 +4,11 @@ public enum State {
     PENDING,
     STARTED,
     COMPLETED,
-    FAILED
+    FAILED,
+    CANCELLED;
+
+    /** Whether a Worker still has work to do. */
+    public boolean isActive() {
+        return this == PENDING || this == STARTED;
+    }
 }

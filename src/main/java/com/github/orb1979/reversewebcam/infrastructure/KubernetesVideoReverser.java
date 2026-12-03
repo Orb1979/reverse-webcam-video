@@ -1,11 +1,18 @@
 package com.github.orb1979.reversewebcam.infrastructure;
 
+import com.github.orb1979.reversewebcam.domain.ActiveJob;
 import com.github.orb1979.reversewebcam.domain.State;
 import com.github.orb1979.reversewebcam.domain.VideoReverser;
+import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.JobList;
 import io.fabric8.kubernetes.api.model.batch.v1.JobStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.ScalableResource;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.stereotype.Component;
@@ -16,6 +23,7 @@ class KubernetesVideoReverser implements VideoReverser {
 
     private static final Map<String, String> LABELS = Map.of("app", "reverse-worker");
     private static final String DATA_VOLUME = "data";
+    private static final String JOB_PREFIX = "reverse-";
 
     private final KubernetesClient client;
     private final ReverseProperties properties;
@@ -27,29 +35,67 @@ class KubernetesVideoReverser implements VideoReverser {
 
     @Override
     public void start(String videoId) {
-        client.batch().v1().jobs().inNamespace(namespace()).resource(workerJob(videoId)).create();
+        jobs().resource(workerJob(videoId)).create();
     }
 
     @Override
     public State workerState(String videoId) {
-        Job job = client.batch().v1().jobs().inNamespace(namespace()).withName(jobName(videoId)).get();
-        if (job == null || job.getStatus() == null) {
+        Job job = jobs().withName(jobName(videoId)).get();
+        if (job == null) {
             return State.PENDING;
         }
-        if (hasFailed(job.getStatus())) {
-            return State.FAILED;
-        }
-        Integer active = job.getStatus().getActive();
-        return active != null && active > 0 ? State.STARTED : State.PENDING;
+        return hasCondition(job, "Failed") ? State.FAILED : unfinishedState(job);
     }
 
-    private static boolean hasFailed(JobStatus status) {
-        return status.getConditions().stream()
-                .anyMatch(condition -> "Failed".equals(condition.getType()) && "True".equals(condition.getStatus()));
+    @Override
+    public List<ActiveJob> listRunning() {
+        return jobs().withLabels(LABELS).list().getItems().stream()
+                .filter(job -> !isFinished(job))
+                .map(KubernetesVideoReverser::activeJob)
+                .toList();
+    }
+
+    @Override
+    public void stop(String videoId) {
+        // Propagation makes the cluster remove the pods too, so no work keeps running.
+        jobs().withName(jobName(videoId)).withPropagationPolicy(DeletionPropagation.BACKGROUND).delete();
+    }
+
+    private NonNamespaceOperation<Job, JobList, ScalableResource<Job>> jobs() {
+        return client.batch().v1().jobs().inNamespace(namespace());
+    }
+
+    private static ActiveJob activeJob(Job job) {
+        String videoId = job.getMetadata().getName().substring(JOB_PREFIX.length());
+        return new ActiveJob(videoId, unfinishedState(job), startedAt(job));
+    }
+
+    private static State unfinishedState(Job job) {
+        JobStatus status = job.getStatus();
+        boolean running = status != null && status.getActive() != null && status.getActive() > 0;
+        return running ? State.STARTED : State.PENDING;
+    }
+
+    /** Kubernetes sets the start time a moment after creation. */
+    private static Instant startedAt(Job job) {
+        JobStatus status = job.getStatus();
+        String time = status != null && status.getStartTime() != null
+                ? status.getStartTime()
+                : job.getMetadata().getCreationTimestamp();
+        return time == null ? null : Instant.parse(time);
+    }
+
+    private static boolean isFinished(Job job) {
+        return hasCondition(job, "Complete") || hasCondition(job, "Failed");
+    }
+
+    private static boolean hasCondition(Job job, String type) {
+        return job.getStatus() != null && job.getStatus().getConditions().stream()
+                .anyMatch(condition -> type.equals(condition.getType()) && "True".equals(condition.getStatus()));
     }
 
     private static String jobName(String videoId) {
-        return "reverse-" + videoId;
+        return JOB_PREFIX + videoId;
     }
 
     /** A kubeconfig context need not name a namespace; kubectl then uses "default". */

@@ -19,5 +19,8 @@ public interface VideoRepository {
     /** Where the Video's Reversed Video is, once it has one. */
     Path reversedVideo(String id);
 
+    /** Records that the Video was stopped, permanently. */
+    void markCancelled(String id) throws IOException;
+
     void delete(String id) throws IOException;
 }

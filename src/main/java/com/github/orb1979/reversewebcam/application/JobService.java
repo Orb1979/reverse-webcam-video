@@ -1,0 +1,53 @@
+package com.github.orb1979.reversewebcam.application;
+
+import com.github.orb1979.reversewebcam.domain.ActiveJob;
+import com.github.orb1979.reversewebcam.domain.State;
+import com.github.orb1979.reversewebcam.domain.Video;
+import com.github.orb1979.reversewebcam.domain.VideoRepository;
+import com.github.orb1979.reversewebcam.domain.VideoReverser;
+import java.io.IOException;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+@Service
+class JobService implements JobUseCase {
+
+    private final VideoRepository videos;
+    private final VideoReverser reverser;
+
+    JobService(VideoRepository videos, VideoReverser reverser) {
+        this.videos = videos;
+        this.reverser = reverser;
+    }
+
+    @Override
+    public List<JobDto> list() {
+        return reverser.listRunning().stream()
+                .filter(this::isActive)
+                .map(job -> new JobDto(job.videoId(), job.state(), job.startedAt()))
+                .toList();
+    }
+
+    @Override
+    public void stop(String videoId) throws IOException {
+        if (reverser.listRunning().stream().noneMatch(job -> job.videoId().equals(videoId) && isStoppable(job))) {
+            throw new JobNotFoundException(videoId);
+        }
+        // Marked first, so the Video never looks unfinished or FAILED while its Job is being removed.
+        videos.markCancelled(videoId);
+        reverser.stop(videoId);
+    }
+
+    /** A marked Video whose Job still runs means an earlier Stop failed halfway, so it may be retried. */
+    private boolean isStoppable(ActiveJob job) {
+        return isActive(job) || videos.findById(job.videoId()).filter(Video::cancelled).isPresent();
+    }
+
+    /** The Video's files can settle its State before Kubernetes reports the Job as finished. */
+    private boolean isActive(ActiveJob job) {
+        return videos.findById(job.videoId())
+                .map(video -> video.state(job::state))
+                .filter(State::isActive)
+                .isPresent();
+    }
+}

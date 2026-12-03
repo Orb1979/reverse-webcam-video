@@ -1,5 +1,6 @@
 package com.github.orb1979.reversewebcam.presentation;
 
+import com.github.orb1979.reversewebcam.application.JobNotFoundException;
 import com.github.orb1979.reversewebcam.application.VideoNotCompletedException;
 import com.github.orb1979.reversewebcam.application.VideoNotFoundException;
 import org.springframework.http.HttpHeaders;
@@ -18,6 +19,11 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(VideoNotFoundException.class)
     ProblemDetail videoNotFound(VideoNotFoundException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
+    }
+
+    @ExceptionHandler(JobNotFoundException.class)
+    ProblemDetail jobNotFound(JobNotFoundException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
     }
 

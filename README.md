@@ -10,6 +10,8 @@ curl -F "file=@./samples/take.webm;type=video/webm" localhost:8080/api/videos
 curl localhost:8080/api/videos/{id}
 curl "localhost:8080/api/videos?state=COMPLETED"
 curl -o reversed.webm localhost:8080/api/videos/{id}/reversed
+curl localhost:8080/api/jobs
+curl -X DELETE localhost:8080/api/jobs/{id}
 ```
 
 | Property | Default | Meaning |
@@ -19,7 +21,9 @@ curl -o reversed.webm localhost:8080/api/videos/{id}/reversed
 
 A Submission over 50 MB gets `413`, a file whose content type is not `video/*` gets `415`, an empty one `400`.
 
-The State is derived on each request: `COMPLETED` once the Reversed Video exists, otherwise `FAILED` or `STARTED` as the Kubernetes Job reports, otherwise `PENDING`. So if a Job without a Reversed Video is removed from the cluster, its Video reads `PENDING` again. The list is ordered by Submission time, newest first. `/reversed` gets `404` for an unknown Video and `409` before `COMPLETED`. `./gradlew build` runs the tests and needs no cluster.
+The State is derived on each request: `CANCELLED` once the Video was stopped, otherwise `COMPLETED` once the Reversed Video exists, otherwise `FAILED` or `STARTED` as the Kubernetes Job reports, otherwise `PENDING`. So if a Job without a Reversed Video is removed from the cluster, its Video reads `PENDING` again. The list is ordered by Submission time, newest first. `/reversed` gets `404` for an unknown Video and `409` unless `COMPLETED`.
+
+`/api/jobs` lists active Jobs only (`videoId`, State, `startedAt`). `DELETE /api/jobs/{id}` stops one: it writes a `CANCELLED` file in the Video's folder, then removes the Kubernetes Job and its pods (`204`). It answers `404` if there is no active Job. Hand-run Jobs without a Video in the data directory are not listed. `./gradlew build` runs the tests and needs no cluster.
 
 ## Worker
 
@@ -42,7 +46,7 @@ docker build -t reverse-worker:local worker
 | Reversed Video | `/data/{id}/reversed.webm` (VP8 + Opus), present only once complete |
 | Retries | none: `backoffLimit: 0`, `restartPolicy: Never` |
 
-A Worker that fails leaves no `reversed.webm`; it may leave `reversed.partial.webm`.
+A Worker that fails or is stopped leaves no `reversed.webm`; it may leave `reversed.partial.webm`.
 
 ### Shared data directory
 
@@ -87,7 +91,7 @@ The API and the Worker never call each other. They share the data directory, and
 | Orange box | parts inside Rancher Desktop (Kubernetes, Worker) |
 | Red band | errors in the Submission diagram |
 | Orange band | the Worker's run |
-| Blue, green and orange bands | in the second diagram, one per request: get one Video, list, stream |
+| Blue, green and orange bands | in the second and third diagrams, one per request |
 
 ### Submission and Reversal
 
@@ -151,6 +155,8 @@ sequenceDiagram
         API->>Data: look for {id}/original and {id}/reversed.webm
         alt no original
             API-->>User: 404
+        else CANCELLED file exists
+            API-->>User: CANCELLED
         else reversed.webm exists
             API-->>User: COMPLETED with reversedUrl
         else no reversed.webm
@@ -176,6 +182,38 @@ sequenceDiagram
         else
             API->>Data: read {id}/reversed.webm
             API-->>User: video/webm stream
+        end
+    end
+```
+
+### Listing and stopping Jobs
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    box rgba(59,130,246,0.15) Your machine
+        participant API
+        participant Data as Data directory
+    end
+    box rgba(245,158,11,0.15) Rancher Desktop
+        participant K8s as Kubernetes
+    end
+
+    rect rgba(59,130,246,0.15)
+        Operator->>API: GET /api/jobs
+        API->>K8s: list Jobs labelled app=reverse-worker
+        API->>Data: drop Jobs whose Video is finished or unknown
+        API-->>Operator: active Jobs
+    end
+
+    rect rgba(34,197,94,0.15)
+        Operator->>API: DELETE /api/jobs/{id}
+        alt no active Job
+            API-->>Operator: 404
+        else active Job
+            API->>Data: write {id}/CANCELLED
+            API->>K8s: delete Job reverse-{id} and its pods
+            API-->>Operator: 204
         end
     end
 ```

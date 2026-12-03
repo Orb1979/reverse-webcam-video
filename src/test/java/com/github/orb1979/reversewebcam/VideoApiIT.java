@@ -2,6 +2,8 @@ package com.github.orb1979.reversewebcam;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -10,9 +12,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.JobList;
 import io.fabric8.kubernetes.api.model.batch.v1.JobStatus;
 import io.fabric8.kubernetes.api.model.batch.v1.JobStatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.ScalableResource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -207,6 +213,109 @@ class VideoApiIT {
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
     }
 
+    @Test
+    void shouldListOnlyActiveJobs() throws Exception {
+        clearJobsAndData();
+        String pending = submitTake();
+        String started = submitTake();
+        reportStatus(started, new JobStatusBuilder().withActive(1).withStartTime("2026-01-01T10:00:00Z").build());
+        reportStatus(submitTake(), new JobStatusBuilder()
+                .withSucceeded(1)
+                .addNewCondition().withType("Complete").withStatus("True").endCondition()
+                .build());
+        reportStatus(submitTake(), new JobStatusBuilder()
+                .withFailed(1)
+                .addNewCondition().withType("Failed").withStatus("True").endCondition()
+                .build());
+        completeReversal(submitTake());
+        removeAppLabel(submitTake());
+
+        mockMvc.perform(get("/api/jobs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].videoId").value(containsInAnyOrder(pending, started)))
+                .andExpect(jsonPath("$[?(@.videoId=='" + pending + "')].state").value("PENDING"))
+                .andExpect(jsonPath("$[?(@.videoId=='" + started + "')].state").value("STARTED"))
+                .andExpect(jsonPath("$[?(@.videoId=='" + started + "')].startedAt").value("2026-01-01T10:00:00Z"));
+    }
+
+    @Test
+    void shouldListNoJobs_whenNoneAreActive() throws Exception {
+        clearJobsAndData();
+
+        mockMvc.perform(get("/api/jobs"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @Test
+    void shouldCancelTheVideoForGood_whenItsJobIsStopped() throws Exception {
+        clearJobsAndData();
+        String id = submitTake();
+        reportStatus(id, new JobStatusBuilder().withActive(1).build());
+
+        mockMvc.perform(delete("/api/jobs/{videoId}", id)).andExpect(status().isNoContent());
+
+        assertThat(dataDir.resolve(id).resolve("CANCELLED")).exists();
+        assertThat(jobs().withName("reverse-" + id).get()).isNull();
+        expectState(id, "CANCELLED").andExpect(jsonPath("$.reversedUrl").doesNotExist());
+        mockMvc.perform(get("/api/jobs")).andExpect(content().json("[]"));
+        // A Worker that was still finishing must not revive the Video.
+        completeReversal(id);
+        expectState(id, "CANCELLED").andExpect(jsonPath("$.reversedUrl").doesNotExist());
+        mockMvc.perform(get("/api/videos/{id}/reversed", id)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void shouldStopTheJob_whenAnEarlierStopOnlyMarkedTheVideo() throws Exception {
+        String id = submitTake();
+        // What a Stop leaves behind when the cluster could not delete the Job.
+        Files.createFile(dataDir.resolve(id).resolve("CANCELLED"));
+
+        mockMvc.perform(delete("/api/jobs/{videoId}", id)).andExpect(status().isNoContent());
+
+        assertThat(jobs().withName("reverse-" + id).get()).isNull();
+    }
+
+    @Test
+    void shouldReturnNotFound_whenStoppingAFinishedJob() throws Exception {
+        String id = submitTake();
+        reportStatus(id, new JobStatusBuilder()
+                .withSucceeded(1)
+                .addNewCondition().withType("Complete").withStatus("True").endCondition()
+                .build());
+        completeReversal(id);
+
+        mockMvc.perform(delete("/api/jobs/{videoId}", id))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+
+        assertThat(dataDir.resolve(id).resolve("CANCELLED")).doesNotExist();
+        assertThat(jobs().withName("reverse-" + id).get()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"00000000-0000-0000-0000-000000000000", "unknown"})
+    void shouldReturnNotFound_whenStoppingAnUnknownJob(String id) throws Exception {
+        mockMvc.perform(delete("/api/jobs/{videoId}", id))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    private NonNamespaceOperation<Job, JobList, ScalableResource<Job>> jobs() {
+        return kubernetesClient.batch().v1().jobs().inNamespace("default");
+    }
+
+    private void removeAppLabel(String id) {
+        jobs().withName("reverse-" + id).edit(job -> new JobBuilder(job)
+                .editMetadata().removeFromLabels("app").endMetadata()
+                .build());
+    }
+
+    private void clearJobsAndData() throws IOException {
+        jobs().delete();
+        clearDataDir();
+    }
+
     private static void clearDataDir() throws IOException {
         try (var entries = Files.list(dataDir)) {
             for (Path entry : entries.toList()) {
@@ -235,10 +344,9 @@ class VideoApiIT {
     }
 
     private void reportStatus(String id, JobStatus jobStatus) {
-        var jobs = kubernetesClient.batch().v1().jobs().inNamespace("default");
-        Job job = jobs.withName("reverse-" + id).get();
+        Job job = jobs().withName("reverse-" + id).get();
         job.setStatus(jobStatus);
-        jobs.resource(job).updateStatus();
+        jobs().resource(job).updateStatus();
     }
 
     private static void completeReversal(String id) throws IOException {
@@ -246,7 +354,7 @@ class VideoApiIT {
     }
 
     private void assertWorkerJob(String id) {
-        Job job = kubernetesClient.batch().v1().jobs().inNamespace("default").withName("reverse-" + id).get();
+        Job job = jobs().withName("reverse-" + id).get();
         assertThat(job.getMetadata().getLabels()).containsEntry("app", "reverse-worker");
         assertThat(job.getSpec().getBackoffLimit()).isZero();
 
