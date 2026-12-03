@@ -25,6 +25,20 @@ The State is derived on each request: `CANCELLED` once the Video was stopped, ot
 
 `/api/jobs` lists active Jobs only (`videoId`, State, `startedAt`). `DELETE /api/jobs/{id}` stops one: it writes a `CANCELLED` file in the Video's folder, then removes the Kubernetes Job and its pods (`204`). It answers `404` if there is no active Job. Hand-run Jobs without a Video in the data directory are not listed. `./gradlew build` runs the tests and needs no cluster.
 
+## Frontend
+
+Needs Node 26 and the API running on port 8080.
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173>. The dev server passes `/api` on to the API. Browsers allow the camera only on `localhost` or HTTPS. Takes are held in the page's memory until you submit one, so reloading discards them. The Videos and Jobs views are placeholders for now.
+
+`npm test` runs the page tests against a mocked API; `npm run build` type-checks and builds.
+
 ## Worker
 
 A Worker performs the Reversal of one Video, picture and sound, and runs as a Kubernetes Job. Build its image with Rancher Desktop using the `dockerd (moby)` container engine, so the cluster sees it without a registry:
