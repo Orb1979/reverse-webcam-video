@@ -83,12 +83,13 @@ ffplay "$DATA_DIR/$VIDEO_ID/reversed.webm"
 
 ## Runtime flows
 
-The API and the Worker never call each other. They share the data directory, and the API asks Kubernetes about the Job.
+The API and the Worker never call each other. They share the data directory, and the API asks Kubernetes about the Job. A solid arrow is a request or action, a dashed arrow its response.
 
 | Colour | Meaning |
 |---|---|
 | Blue box | parts running on your machine (API, data directory) |
 | Orange box | parts inside Rancher Desktop (Kubernetes, Worker) |
+| Amber dotted lines | `alt` blocks: only one of the branches happens |
 | Red band | errors in the Submission diagram |
 | Orange band | the Worker's run |
 | Blue, green and orange bands | in the second and third diagrams, one per request |
@@ -96,6 +97,7 @@ The API and the Worker never call each other. They share the data directory, and
 ### Submission and Reversal
 
 ```mermaid
+%%{init: {'themeVariables': {'labelBoxBorderColor': 'rgba(217,119,6,0.5)', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}}}%%
 sequenceDiagram
     actor User
     box rgba(59,130,246,0.15) Your machine
@@ -114,18 +116,24 @@ sequenceDiagram
         end
     else accepted
         API->>Data: save {id}/original
+        Data-->>API: saved
         API->>K8s: create Job reverse-{id}
         alt Job cannot be created
             rect rgba(239,68,68,0.15)
+                K8s-->>API: error
                 API->>Data: delete {id}
+                Data-->>API: deleted
                 API-->>User: 500
             end
         else Job created
+            K8s-->>API: Job created
             API->>K8s: read Job status
+            K8s-->>API: Job status
             API-->>User: 201 with id and State
             rect rgba(245,158,11,0.15)
                 K8s->>Worker: run pod
                 Worker->>Data: read {id}/original
+                Data-->>Worker: original
                 Worker->>Data: write {id}/reversed.partial.webm
                 alt ffmpeg succeeds
                     Worker->>Data: rename to {id}/reversed.webm
@@ -140,6 +148,7 @@ sequenceDiagram
 ### Following and watching a Video
 
 ```mermaid
+%%{init: {'themeVariables': {'labelBoxBorderColor': 'rgba(217,119,6,0.5)', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}}}%%
 sequenceDiagram
     actor User
     box rgba(59,130,246,0.15) Your machine
@@ -153,6 +162,7 @@ sequenceDiagram
     rect rgba(59,130,246,0.15)
         User->>API: GET /api/videos/{id}
         API->>Data: look for {id}/original and {id}/reversed.webm
+        Data-->>API: which files exist
         alt no original
             API-->>User: 404
         else CANCELLED file exists
@@ -161,6 +171,7 @@ sequenceDiagram
             API-->>User: COMPLETED with reversedUrl
         else no reversed.webm
             API->>K8s: read Job reverse-{id}
+            K8s-->>API: Job status
             API-->>User: PENDING, STARTED or FAILED
         end
     end
@@ -168,19 +179,23 @@ sequenceDiagram
     rect rgba(34,197,94,0.15)
         User->>API: GET /api/videos (optional ?state=)
         API->>Data: scan Video folders, newest Submission first
-        API->>K8s: read the Job of each Video without reversed.webm
+        Data-->>API: Videos and their files
+        API->>K8s: read the Job of each unfinished Video
+        K8s-->>API: Job statuses
         API-->>User: list of Videos
     end
 
     rect rgba(245,158,11,0.15)
         User->>API: GET /api/videos/{id}/reversed
         API->>Data: look for {id}/original and {id}/reversed.webm
+        Data-->>API: which files exist
         alt no original
             API-->>User: 404
-        else no reversed.webm
+        else CANCELLED or no reversed.webm
             API-->>User: 409
-        else
+        else COMPLETED
             API->>Data: read {id}/reversed.webm
+            Data-->>API: file contents
             API-->>User: video/webm stream
         end
     end
@@ -189,6 +204,7 @@ sequenceDiagram
 ### Listing and stopping Jobs
 
 ```mermaid
+%%{init: {'themeVariables': {'labelBoxBorderColor': 'rgba(217,119,6,0.5)', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}}}%%
 sequenceDiagram
     actor Operator
     box rgba(59,130,246,0.15) Your machine
@@ -202,17 +218,26 @@ sequenceDiagram
     rect rgba(59,130,246,0.15)
         Operator->>API: GET /api/jobs
         API->>K8s: list Jobs labelled app=reverse-worker
-        API->>Data: drop Jobs whose Video is finished or unknown
+        K8s-->>API: Jobs
+        API->>Data: look up the Video of each Job
+        Data-->>API: Video files
+        Note over API: drop Jobs whose Video is finished or unknown
         API-->>Operator: active Jobs
     end
 
     rect rgba(34,197,94,0.15)
         Operator->>API: DELETE /api/jobs/{id}
+        API->>K8s: list Jobs labelled app=reverse-worker
+        K8s-->>API: Jobs
+        API->>Data: look up the Video of each Job
+        Data-->>API: Video files
         alt no active Job
             API-->>Operator: 404
         else active Job
             API->>Data: write {id}/CANCELLED
+            Data-->>API: written
             API->>K8s: delete Job reverse-{id} and its pods
+            K8s-->>API: deleted
             API-->>Operator: 204
         end
     end
