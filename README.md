@@ -97,7 +97,7 @@ The API and the Worker never call each other. They share the data directory, and
 ### Submission and Reversal
 
 ```mermaid
-%%{init: {'themeVariables': {'labelBoxBorderColor': 'rgba(217,119,6,0.5)', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}}}%%
+%%{init: {'themeVariables': {'labelBoxBorderColor': '#d97706', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}, 'themeCSS': '.loopLine { stroke-dasharray: 2, 6 !important; }'}}%%
 sequenceDiagram
     actor User
     box rgba(59,130,246,0.15) Your machine
@@ -148,7 +148,7 @@ sequenceDiagram
 ### Following and watching a Video
 
 ```mermaid
-%%{init: {'themeVariables': {'labelBoxBorderColor': 'rgba(217,119,6,0.5)', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}}}%%
+%%{init: {'themeVariables': {'labelBoxBorderColor': '#d97706', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}, 'themeCSS': '.loopLine { stroke-dasharray: 2, 6 !important; }'}}%%
 sequenceDiagram
     actor User
     box rgba(59,130,246,0.15) Your machine
@@ -204,7 +204,7 @@ sequenceDiagram
 ### Listing and stopping Jobs
 
 ```mermaid
-%%{init: {'themeVariables': {'labelBoxBorderColor': 'rgba(217,119,6,0.5)', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}}}%%
+%%{init: {'themeVariables': {'labelBoxBorderColor': '#d97706', 'labelBoxBkgColor': '#fde68a', 'labelTextColor': '#000000'}, 'themeCSS': '.loopLine { stroke-dasharray: 2, 6 !important; }'}}%%
 sequenceDiagram
     actor Operator
     box rgba(59,130,246,0.15) Your machine
