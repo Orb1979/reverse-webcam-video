@@ -35,7 +35,7 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173>. The dev server passes `/api` on to the API. Browsers allow the camera only on `localhost` or HTTPS. Takes are held in the page's memory until you submit one, so reloading discards them. The Videos view lists every Video, refreshes while any is unfinished and plays Reversed Videos. The Jobs view is a placeholder for now.
+Open <http://localhost:5173>. The dev server passes `/api` on to the API. Browsers allow the camera only on `localhost` or HTTPS. Takes are held in the page's memory until you submit one, so reloading discards them. The Videos view lists every Video, refreshes while any is unfinished and plays Reversed Videos. The Jobs view lists active Jobs every 2 seconds and can Stop each one.
 
 `npm test` runs the page tests against a mocked API; `npm run build` type-checks and builds.
 
