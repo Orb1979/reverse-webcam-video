@@ -1,12 +1,84 @@
 # Reverse Webcam
 
-## API
+Record webcam video with audio, pick the Take you like, and watch it backwards, picture and sound. A learning example: a React frontend, a Spring Boot API and short-lived Workers on Kubernetes (Rancher Desktop).
 
-Needs Java 21, the Worker image (below) and a kubeconfig whose current context is `rancher-desktop`. Jobs are created in that context's namespace, or `default`.
+**This is not a production service:**
+
+- **No auth.** Anyone who can reach the API can list, watch, Submit and Stop.
+- **No cleanup.** Submitted Takes, Reversed Videos and finished Kubernetes Jobs stay until you delete them (see [Cleaning up](#cleaning-up)).
+- **Local-only Worker image.** It is built on your machine and never pulled (`imagePullPolicy: Never`), so it only works on a single-node cluster that shares your Docker images.
+- **`hostPath` assumption.** The API runs on your machine and the Workers in the Rancher Desktop VM. They share files through the data directory, which must be one the VM can see, such as a folder under your home. Verified on Linux only.
+- **Short Takes only.** The Reversal holds the whole uncompressed video in memory, so a long Take can fail even when it is under the 50 MB limit.
+
+## Architecture
+
+```
+Browser (React)  ──/api──▶  API (Spring Boot, on your machine)  ──▶  Kubernetes: one Job per Video
+                                      │                                       │
+                                      └──────▶  data directory  ◀─────────  Worker (ffmpeg)
+```
+
+- You make **Takes** in the browser. Nothing is uploaded until you Submit one.
+- A **Submission** uploads that Take and creates a **Video**, identified by an id, with its own folder in the data directory.
+- A **Worker**, run as a Kubernetes Job, performs the **Reversal** and writes the **Reversed Video** into that folder.
+- The Video's **State** (`PENDING`, `STARTED`, `COMPLETED`, `FAILED`, `CANCELLED`) is worked out from those files and the Job. There is no database.
+- A **Job** is a Worker that is still active. You can list Jobs and **Stop** one, which makes its Video `CANCELLED` for good.
+
+The terms are defined in [GLOSSARY.md](GLOSSARY.md); [Runtime flows](#runtime-flows) shows each request step by step.
+
+## Quick start
+
+You need:
+
+- Rancher Desktop with Kubernetes enabled and the `dockerd (moby)` container engine
+- `kubectl` with `rancher-desktop` as the current context (`kubectl config use-context rancher-desktop`)
+- Java 21
+- Node 26 with npm
+- A webcam, a microphone and a current browser
+
+Then, from a clean checkout:
 
 ```sh
+# 1. Build the Worker image (again whenever worker/ changes)
+docker build -t reverse-worker:local worker
+
+# 2. Start the API on port 8080 (leave it running)
 ./gradlew bootRun
-curl -F "file=@./samples/take.webm;type=video/webm" localhost:8080/api/videos
+
+# 3. In a second terminal, start the frontend
+cd frontend
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173>, record a Take, select it, Submit it and watch it on the Videos page.
+
+## Smoke checklist
+
+Automated tests use a mocked cluster, webcam and API, so check these by hand with everything running:
+
+- [ ] The Record page shows your webcam; record two Takes, play them back and discard one
+- [ ] Say something in a Take, select it and Submit: an id and a State appear
+- [ ] On the Videos page the State changes to `COMPLETED` without reloading
+- [ ] The Reversed Video plays backwards, **with the sound reversed**
+- [ ] Record a long Take (about 30 seconds), Submit it and press Stop on the Jobs page: the Job disappears, and the Videos page shows `CANCELLED`
+- [ ] `kubectl get jobs,pods -l app=reverse-worker` shows nothing left of the stopped Job
+
+## Cleaning up
+
+This removes every Video. Shut down the API first. Adjust the path if you changed `reverse.data-dir`.
+
+```sh
+kubectl delete jobs -l app=reverse-worker
+rm -r ~/reverse-webcam-data
+```
+
+## API
+
+Replace `/path/to/your/take.webm` with a video of your own. The API uses your kubeconfig's current context and creates Jobs in its namespace, or `default`.
+
+```sh
+curl -F "file=@/path/to/your/take.webm;type=video/webm" localhost:8080/api/videos
 curl localhost:8080/api/videos/{id}
 curl "localhost:8080/api/videos?state=COMPLETED"
 curl -o reversed.webm localhost:8080/api/videos/{id}/reversed
@@ -27,25 +99,13 @@ The State is derived on each request: `CANCELLED` once the Video was stopped, ot
 
 ## Frontend
 
-Needs Node 26 and the API running on port 8080.
-
-```sh
-cd frontend
-npm install
-npm run dev
-```
-
-Open <http://localhost:5173>. The dev server passes `/api` on to the API. Browsers allow the camera only on `localhost` or HTTPS. Takes are held in the page's memory until you submit one, so reloading discards them. The Videos view lists every Video, refreshes while any is unfinished and plays Reversed Videos. The Jobs view lists active Jobs every 2 seconds and can Stop each one.
+The dev server passes `/api` on to the API. Browsers allow the camera only on `localhost` or HTTPS. Takes are held in the page's memory until you submit one, so reloading discards them. The Videos view lists every Video, refreshes while any is unfinished and plays Reversed Videos. The Jobs view lists active Jobs every 2 seconds and can Stop each one.
 
 `npm test` runs the page tests against a mocked API; `npm run build` type-checks and builds.
 
 ## Worker
 
-A Worker performs the Reversal of one Video, picture and sound, and runs as a Kubernetes Job. Build its image with Rancher Desktop using the `dockerd (moby)` container engine, so the cluster sees it without a registry:
-
-```sh
-docker build -t reverse-worker:local worker
-```
+A Worker performs the Reversal of one Video, picture and sound, and runs as a Kubernetes Job. Its image is built in step 1 of the [Quick start](#quick-start).
 
 ### Kubernetes Job contract
 
@@ -68,14 +128,15 @@ Rancher Desktop runs in a VM, so `hostPath` refers to the VM's filesystem. A dat
 
 ### Run a Worker by hand
 
-From the repo root, with any short video that has sound as the Take:
+From the repo root, with any short video that has sound as the Take. This also needs `envsubst`, and `ffplay` (part of ffmpeg) to watch the results:
 
 ```sh
 # initial setup folder
 export DATA_DIR="$HOME/reverse-webcam-data" VIDEO_ID=sample
 mkdir -p "$DATA_DIR/$VIDEO_ID"
 
-# copy some video, which will be used as the input
+# copy a video to use as the Take
+# (first put a short video with sound at $DATA_DIR/original)
 cp "$DATA_DIR/original" "$DATA_DIR/$VIDEO_ID/original"
 
 # update yaml template placeholders and apply it to kubernetes 
@@ -87,7 +148,7 @@ kubectl --context rancher-desktop wait --for=condition=complete "job/reverse-$VI
 # clean up job
 kubectl --context rancher-desktop delete job "reverse-$VIDEO_ID"
 
-# check orignal and reversed movies
+# watch the original and the Reversed Video
 ffplay "$DATA_DIR/$VIDEO_ID/original"
 ffplay "$DATA_DIR/$VIDEO_ID/reversed.webm"
 
