@@ -1,6 +1,7 @@
 package com.github.orb1979.reversewebcam;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -9,8 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobStatus;
+import io.fabric8.kubernetes.api.model.batch.v1.JobStatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +33,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.util.FileSystemUtils;
 
 @SpringBootTest(properties = "reverse.worker-image=test-worker:1")
 @AutoConfigureMockMvc
@@ -65,15 +74,42 @@ class VideoApiIT {
     }
 
     @Test
-    void shouldReturnState_whenVideoExists() throws Exception {
-        var take = new MockMultipartFile("file", "take.webm", "video/webm", "take".getBytes());
-        var response = mockMvc.perform(multipart("/api/videos").file(take)).andReturn().getResponse();
-        String id = JsonPath.read(response.getContentAsString(), "$.id");
+    void shouldBePending_whenTheWorkerIsNotYetRunning() throws Exception {
+        String id = submitTake();
 
-        mockMvc.perform(get("/api/videos/{id}", id))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(id))
-                .andExpect(jsonPath("$.state").value("PENDING"));
+        expectState(id, "PENDING").andExpect(jsonPath("$.reversedUrl").doesNotExist());
+    }
+
+    @Test
+    void shouldBeStarted_whenTheJobIsActive() throws Exception {
+        String id = submitTake();
+
+        reportStatus(id, new JobStatusBuilder().withActive(1).build());
+
+        expectState(id, "STARTED").andExpect(jsonPath("$.reversedUrl").doesNotExist());
+    }
+
+    @Test
+    void shouldBeFailed_whenTheJobFailed() throws Exception {
+        String id = submitTake();
+
+        reportStatus(id, new JobStatusBuilder()
+                .withFailed(1)
+                .addNewCondition().withType("Failed").withStatus("True").endCondition()
+                .build());
+
+        expectState(id, "FAILED").andExpect(jsonPath("$.reversedUrl").doesNotExist());
+    }
+
+    @Test
+    void shouldBeCompletedWithLink_whenTheReversedVideoExists() throws Exception {
+        String id = submitTake();
+
+        completeReversal(id);
+        reportStatus(id, new JobStatusBuilder().withSucceeded(1).build());
+
+        expectState(id, "COMPLETED")
+                .andExpect(jsonPath("$.reversedUrl").value("/api/videos/" + id + "/reversed"));
     }
 
     @ParameterizedTest
@@ -98,6 +134,115 @@ class VideoApiIT {
                 .andExpect(status().is(expected))
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").isNotEmpty());
+    }
+
+    @Test
+    void shouldStreamTheReversedVideo_whenCompleted() throws Exception {
+        String id = submitTake();
+        completeReversal(id);
+
+        mockMvc.perform(get("/api/videos/{id}/reversed", id))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("video/webm"))
+                .andExpect(content().string("reversed"));
+    }
+
+    @Test
+    void shouldRefuseTheReversedVideo_whenNotCompleted() throws Exception {
+        String id = submitTake();
+
+        mockMvc.perform(get("/api/videos/{id}/reversed", id))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void shouldReturnNotFound_whenStreamingAnUnknownVideo() throws Exception {
+        mockMvc.perform(get("/api/videos/{id}/reversed", "00000000-0000-0000-0000-000000000000"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void shouldListVideosNewestFirst() throws Exception {
+        clearDataDir();
+        String older = submitTake();
+        String newer = submitTake();
+        submittedAt(older, "2026-01-01T10:00:00Z");
+        submittedAt(newer, "2026-01-01T11:00:00Z");
+        // Finishing the older Reversal later must not move it up the list.
+        completeReversal(older);
+
+        mockMvc.perform(get("/api/videos"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id").value(contains(newer, older)))
+                .andExpect(jsonPath("$[0].state").value("PENDING"))
+                .andExpect(jsonPath("$[1].reversedUrl").value("/api/videos/" + older + "/reversed"));
+    }
+
+    @Test
+    void shouldListOnlyMatchingVideos_whenFilteredByState() throws Exception {
+        clearDataDir();
+        submitTake();
+        String completed = submitTake();
+        completeReversal(completed);
+
+        mockMvc.perform(get("/api/videos").param("state", "COMPLETED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id").value(contains(completed)));
+    }
+
+    @Test
+    void shouldListNothing_whenThereAreNoVideos() throws Exception {
+        clearDataDir();
+
+        mockMvc.perform(get("/api/videos"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @Test
+    void shouldRejectTheFilter_whenTheStateIsUnknown() throws Exception {
+        mockMvc.perform(get("/api/videos").param("state", "DONE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    private static void clearDataDir() throws IOException {
+        try (var entries = Files.list(dataDir)) {
+            for (Path entry : entries.toList()) {
+                FileSystemUtils.deleteRecursively(entry);
+            }
+        }
+    }
+
+    private static void submittedAt(String id, String instant) throws IOException {
+        Files.setLastModifiedTime(dataDir.resolve(id).resolve("original"), FileTime.from(Instant.parse(instant)));
+    }
+
+    private String submitTake() throws Exception {
+        var take = new MockMultipartFile("file", "take.webm", "video/webm", "take".getBytes());
+        var response = mockMvc.perform(multipart("/api/videos").file(take))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse();
+        return JsonPath.read(response.getContentAsString(), "$.id");
+    }
+
+    private ResultActions expectState(String id, String state) throws Exception {
+        return mockMvc.perform(get("/api/videos/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.state").value(state));
+    }
+
+    private void reportStatus(String id, JobStatus jobStatus) {
+        var jobs = kubernetesClient.batch().v1().jobs().inNamespace("default");
+        Job job = jobs.withName("reverse-" + id).get();
+        job.setStatus(jobStatus);
+        jobs.resource(job).updateStatus();
+    }
+
+    private static void completeReversal(String id) throws IOException {
+        Files.writeString(dataDir.resolve(id).resolve("reversed.webm"), "reversed");
     }
 
     private void assertWorkerJob(String id) {

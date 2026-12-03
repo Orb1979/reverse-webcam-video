@@ -1,10 +1,13 @@
 package com.github.orb1979.reversewebcam.application;
 
+import com.github.orb1979.reversewebcam.domain.State;
 import com.github.orb1979.reversewebcam.domain.Video;
 import com.github.orb1979.reversewebcam.domain.VideoRepository;
 import com.github.orb1979.reversewebcam.domain.VideoReverser;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -27,9 +30,29 @@ class VideoService implements VideoUseCase {
 
     @Override
     public VideoDto get(String id) {
-        return videos.findById(id)
-                .map(VideoService::toDto)
-                .orElseThrow(() -> new VideoNotFoundException(id));
+        return toDto(find(id));
+    }
+
+    @Override
+    public List<VideoDto> list() throws IOException {
+        return videos.findAll().stream().map(this::toDto).toList();
+    }
+
+    @Override
+    public List<VideoDto> list(State state) throws IOException {
+        return list().stream().filter(video -> video.state() == state).toList();
+    }
+
+    @Override
+    public Path reversedVideo(String id) {
+        if (!find(id).hasReversedVideo()) {
+            throw new VideoNotCompletedException(id);
+        }
+        return videos.reversedVideo(id);
+    }
+
+    private Video find(String id) {
+        return videos.findById(id).orElseThrow(() -> new VideoNotFoundException(id));
     }
 
     /** A Video without a Worker would stay PENDING forever, so it is not kept. */
@@ -42,7 +65,9 @@ class VideoService implements VideoUseCase {
         }
     }
 
-    private static VideoDto toDto(Video video) {
-        return new VideoDto(video.id(), video.state());
+    private VideoDto toDto(Video video) {
+        State state = video.state(() -> reverser.workerState(video.id()));
+        String reversedUrl = state == State.COMPLETED ? "/api/videos/" + video.id() + "/reversed" : null;
+        return new VideoDto(video.id(), state, reversedUrl);
     }
 }

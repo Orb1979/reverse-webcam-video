@@ -8,6 +8,8 @@ Needs Java 21, the Worker image (below) and a kubeconfig whose current context i
 ./gradlew bootRun
 curl -F "file=@./samples/take.webm;type=video/webm" localhost:8080/api/videos
 curl localhost:8080/api/videos/{id}
+curl "localhost:8080/api/videos?state=COMPLETED"
+curl -o reversed.webm localhost:8080/api/videos/{id}/reversed
 ```
 
 | Property | Default | Meaning |
@@ -15,7 +17,9 @@ curl localhost:8080/api/videos/{id}
 | `reverse.data-dir` | `~/reverse-webcam-data` | One folder per Video; must be under a directory shared with the VM |
 | `reverse.worker-image` | `reverse-worker:local` | Image the Worker runs |
 
-A Submission over 50 MB gets `413`, a file whose content type is not `video/*` gets `415`, an empty one `400`. The State is always `PENDING` for now. `./gradlew build` runs the tests and needs no cluster.
+A Submission over 50 MB gets `413`, a file whose content type is not `video/*` gets `415`, an empty one `400`.
+
+The State is derived on each request: `COMPLETED` once the Reversed Video exists, otherwise `FAILED` or `STARTED` as the Kubernetes Job reports, otherwise `PENDING`. So if a Job without a Reversed Video is removed from the cluster, its Video reads `PENDING` again. The list is ordered by Submission time, newest first. `/reversed` gets `404` for an unknown Video and `409` before `COMPLETED`. `./gradlew build` runs the tests and needs no cluster.
 
 ## Worker
 
@@ -70,5 +74,3 @@ ffplay "$DATA_DIR/$VIDEO_ID/original"
 ffplay "$DATA_DIR/$VIDEO_ID/reversed.webm"
 
 ```
-
-

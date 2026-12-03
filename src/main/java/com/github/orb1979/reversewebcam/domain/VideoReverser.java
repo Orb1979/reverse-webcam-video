@@ -4,4 +4,7 @@ package com.github.orb1979.reversewebcam.domain;
 public interface VideoReverser {
 
     void start(String videoId);
+
+    /** What the Worker alone says: PENDING, STARTED or FAILED. */
+    State workerState(String videoId);
 }

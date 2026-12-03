@@ -2,9 +2,13 @@ package com.github.orb1979.reversewebcam.presentation;
 
 import com.github.orb1979.reversewebcam.application.VideoDto;
 import com.github.orb1979.reversewebcam.application.VideoUseCase;
+import com.github.orb1979.reversewebcam.domain.State;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.List;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -25,6 +30,19 @@ class VideoController {
 
     VideoController(VideoUseCase videos) {
         this.videos = videos;
+    }
+
+    @GetMapping
+    List<VideoDto> list(@RequestParam(required = false) State state) throws IOException {
+        return state == null ? videos.list() : videos.list(state);
+    }
+
+    @GetMapping("/{id}/reversed")
+    ResponseEntity<Resource> reversed(@PathVariable String id) {
+        // A Resource body lets Spring answer the range requests a video player makes when seeking.
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("video/webm"))
+                .body(new FileSystemResource(videos.reversedVideo(id)));
     }
 
     @GetMapping("/{id}")
