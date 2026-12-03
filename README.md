@@ -74,3 +74,108 @@ ffplay "$DATA_DIR/$VIDEO_ID/original"
 ffplay "$DATA_DIR/$VIDEO_ID/reversed.webm"
 
 ```
+
+
+
+## Runtime flows
+
+The API and the Worker never call each other. They share the data directory, and the API asks Kubernetes about the Job.
+
+| Colour | Meaning |
+|---|---|
+| Blue box | parts running on your machine (API, data directory) |
+| Orange box | parts inside Rancher Desktop (Kubernetes, Worker) |
+| Red band | errors in the Submission diagram |
+| Orange band | the Worker's run |
+| Blue, green and orange bands | in the second diagram, one per request: get one Video, list, stream |
+
+### Submission and Reversal
+
+```mermaid
+sequenceDiagram
+    actor User
+    box rgba(59,130,246,0.15) Your machine
+        participant API
+        participant Data as Data directory
+    end
+    box rgba(245,158,11,0.15) Rancher Desktop
+        participant K8s as Kubernetes
+        participant Worker
+    end
+
+    User->>API: POST /api/videos (Take)
+    alt too large, not a video, or empty
+        rect rgba(239,68,68,0.15)
+            API-->>User: 413, 415 or 400
+        end
+    else accepted
+        API->>Data: save {id}/original
+        API->>K8s: create Job reverse-{id}
+        alt Job cannot be created
+            rect rgba(239,68,68,0.15)
+                API->>Data: delete {id}
+                API-->>User: 500
+            end
+        else Job created
+            API->>K8s: read Job status
+            API-->>User: 201 with id and State
+            rect rgba(245,158,11,0.15)
+                K8s->>Worker: run pod
+                Worker->>Data: read {id}/original
+                Worker->>Data: write {id}/reversed.partial.webm
+                alt ffmpeg succeeds
+                    Worker->>Data: rename to {id}/reversed.webm
+                else ffmpeg fails
+                    Worker-->>K8s: exit with error, Job is marked Failed
+                end
+            end
+        end
+    end
+```
+
+### Following and watching a Video
+
+```mermaid
+sequenceDiagram
+    actor User
+    box rgba(59,130,246,0.15) Your machine
+        participant API
+        participant Data as Data directory
+    end
+    box rgba(245,158,11,0.15) Rancher Desktop
+        participant K8s as Kubernetes
+    end
+
+    rect rgba(59,130,246,0.15)
+        User->>API: GET /api/videos/{id}
+        API->>Data: look for {id}/original and {id}/reversed.webm
+        alt no original
+            API-->>User: 404
+        else reversed.webm exists
+            API-->>User: COMPLETED with reversedUrl
+        else no reversed.webm
+            API->>K8s: read Job reverse-{id}
+            API-->>User: PENDING, STARTED or FAILED
+        end
+    end
+
+    rect rgba(34,197,94,0.15)
+        User->>API: GET /api/videos (optional ?state=)
+        API->>Data: scan Video folders, newest Submission first
+        API->>K8s: read the Job of each Video without reversed.webm
+        API-->>User: list of Videos
+    end
+
+    rect rgba(245,158,11,0.15)
+        User->>API: GET /api/videos/{id}/reversed
+        API->>Data: look for {id}/original and {id}/reversed.webm
+        alt no original
+            API-->>User: 404
+        else no reversed.webm
+            API-->>User: 409
+        else
+            API->>Data: read {id}/reversed.webm
+            API-->>User: video/webm stream
+        end
+    end
+```
