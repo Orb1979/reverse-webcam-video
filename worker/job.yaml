@@ -1,0 +1,30 @@
+# Hand-run version of the Kubernetes Job the API will create. Fill in with envsubst; see README.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: reverse-${VIDEO_ID}
+  labels:
+    app: reverse-worker
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: reverse-worker
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: worker
+          image: reverse-worker:local
+          imagePullPolicy: Never
+          env:
+            - name: VIDEO_ID
+              value: "${VIDEO_ID}"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          hostPath:
+            path: ${DATA_DIR}
+            type: Directory
