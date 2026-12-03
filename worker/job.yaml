@@ -1,4 +1,4 @@
-# Hand-run version of the Kubernetes Job the API will create. Fill in with envsubst; see README.md.
+# Hand-run version of the Kubernetes Job the API creates. Fill in with envsubst; see README.md.
 apiVersion: batch/v1
 kind: Job
 metadata:

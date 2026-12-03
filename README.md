@@ -1,5 +1,22 @@
 # Reverse Webcam
 
+## API
+
+Needs Java 21, the Worker image (below) and a kubeconfig whose current context is `rancher-desktop`. Jobs are created in that context's namespace, or `default`.
+
+```sh
+./gradlew bootRun
+curl -F "file=@./samples/take.webm;type=video/webm" localhost:8080/api/videos
+curl localhost:8080/api/videos/{id}
+```
+
+| Property | Default | Meaning |
+|---|---|---|
+| `reverse.data-dir` | `~/reverse-webcam-data` | One folder per Video; must be under a directory shared with the VM |
+| `reverse.worker-image` | `reverse-worker:local` | Image the Worker runs |
+
+A Submission over 50 MB gets `413`, a file whose content type is not `video/*` gets `415`, an empty one `400`. The State is always `PENDING` for now. `./gradlew build` runs the tests and needs no cluster.
+
 ## Worker
 
 A Worker performs the Reversal of one Video, picture and sound, and runs as a Kubernetes Job. Build its image with Rancher Desktop using the `dockerd (moby)` container engine, so the cluster sees it without a registry:
