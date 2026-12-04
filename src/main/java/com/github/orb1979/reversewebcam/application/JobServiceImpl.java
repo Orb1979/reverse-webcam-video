@@ -12,17 +12,17 @@ import org.springframework.stereotype.Service;
 @Service
 class JobServiceImpl implements JobService {
 
-    private final VideoRepository videos;
-    private final VideoReverser reverser;
+    private final VideoRepository videoRepository;
+    private final VideoReverser videoReverser;
 
-    JobServiceImpl(VideoRepository videos, VideoReverser reverser) {
-        this.videos = videos;
-        this.reverser = reverser;
+    JobServiceImpl(VideoRepository videoRepository, VideoReverser videoReverser) {
+        this.videoRepository = videoRepository;
+        this.videoReverser = videoReverser;
     }
 
     @Override
     public List<JobDto> list() {
-        return reverser.listRunning().stream()
+        return videoReverser.listRunning().stream()
                 .filter(this::isActive)
                 .map(job -> new JobDto(job.videoId(), job.state(), job.startedAt()))
                 .toList();
@@ -30,22 +30,22 @@ class JobServiceImpl implements JobService {
 
     @Override
     public void stop(String videoId) throws IOException {
-        if (reverser.listRunning().stream().noneMatch(job -> job.videoId().equals(videoId) && isStoppable(job))) {
+        if (videoReverser.listRunning().stream().noneMatch(job -> job.videoId().equals(videoId) && isStoppable(job))) {
             throw new JobNotFoundException(videoId);
         }
         // Marked first, so the Video never looks unfinished or FAILED while its Job is being removed.
-        videos.markCancelled(videoId);
-        reverser.stop(videoId);
+        videoRepository.markCancelled(videoId);
+        videoReverser.stop(videoId);
     }
 
     /** A marked Video whose Job still runs means an earlier Stop failed halfway, so it may be retried. */
     private boolean isStoppable(ActiveJob job) {
-        return isActive(job) || videos.findById(job.videoId()).filter(Video::cancelled).isPresent();
+        return isActive(job) || videoRepository.findById(job.videoId()).filter(Video::cancelled).isPresent();
     }
 
     /** The Video's files can settle its State before Kubernetes reports the Job as finished. */
     private boolean isActive(ActiveJob job) {
-        return videos.findById(job.videoId())
+        return videoRepository.findById(job.videoId())
                 .map(video -> video.state(job::state))
                 .filter(State::isActive)
                 .isPresent();
