@@ -1,7 +1,7 @@
 package com.github.orb1979.reversewebcam.presentation;
 
 import com.github.orb1979.reversewebcam.application.VideoDto;
-import com.github.orb1979.reversewebcam.application.VideoUseCase;
+import com.github.orb1979.reversewebcam.application.VideoService;
 import com.github.orb1979.reversewebcam.domain.State;
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,9 +26,9 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/videos")
 class VideoController {
 
-    private final VideoUseCase videos;
+    private final VideoService videos;
 
-    VideoController(VideoUseCase videos) {
+    VideoController(VideoService videos) {
         this.videos = videos;
     }
 
