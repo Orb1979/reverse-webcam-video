@@ -1,7 +1,7 @@
 package com.github.orb1979.reversewebcam.presentation;
 
 import com.github.orb1979.reversewebcam.application.JobDto;
-import com.github.orb1979.reversewebcam.application.JobUseCase;
+import com.github.orb1979.reversewebcam.application.JobService;
 import java.io.IOException;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -16,9 +16,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/jobs")
 class JobController {
 
-    private final JobUseCase jobs;
+    private final JobService jobs;
 
-    JobController(JobUseCase jobs) {
+    JobController(JobService jobs) {
         this.jobs = jobs;
     }
 
