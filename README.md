@@ -69,13 +69,26 @@ Automated tests use a mocked cluster, webcam and API, so check these by hand wit
 This removes every Video. Shut down the API first. Adjust the path if you changed `reverse.data-dir`.
 
 ```sh
+# remove all jobs with label k:v
 kubectl delete jobs -l app=reverse-worker
+# remove everything in the path
 rm -r ~/reverse-webcam-data
 ```
 
 ## API
 
-Replace `/path/to/your/take.webm` with a video of your own. The API uses your kubeconfig's current context and creates Jobs in its namespace, or `default`.
+| Resource | Method | Path | Success |
+|---|---|---|---|
+| Video | GET | `/api/videos` | 200, list (optional `?state=`) |
+| Video | GET | `/api/videos/{id}` | 200 |
+| Video | GET | `/api/videos/{id}/reversed` | 200, `video/webm` |
+| Video | POST | `/api/videos` | 201, new video (multipart part `file`) |
+| Job | GET | `/api/jobs` | 200, list of active Jobs |
+| Job | DELETE | `/api/jobs/{id}` | 204 |
+
+You can test the API flow Manuel like this:
+Replace `/path/to/your/take.webm` with a video of your own. \
+The API uses your kubeconfig's current context and creates Jobs in its namespace, or `default`.
 
 ```sh
 curl -F "file=@/path/to/your/take.webm;type=video/webm" localhost:8080/api/videos
@@ -86,16 +99,48 @@ curl localhost:8080/api/jobs
 curl -X DELETE localhost:8080/api/jobs/{id}
 ```
 
+### Errors
+
+| Request | Status | When |
+|---|---|---|
+| `POST /api/videos` | `400` | The file is empty |
+| `POST /api/videos` | `413` | The file is over 50 MB |
+| `POST /api/videos` | `415` | The content type is not `video/*` |
+| `GET /api/videos/{id}` | `404` | Unknown Video |
+| `GET /api/videos/{id}/reversed` | `404` | Unknown Video |
+| `GET /api/videos/{id}/reversed` | `409` | The Video is not `COMPLETED` |
+| `DELETE /api/jobs/{id}` | `404` | No active Job |
+
+### Video State
+
+The State is worked out on each request. The first match wins:
+
+| Order | State | When |
+|---|---|---|
+| 1 | `CANCELLED` | The Video was stopped |
+| 2 | `COMPLETED` | The Reversed Video exists |
+| 3 | `FAILED` or `STARTED` | As the Kubernetes Job reports |
+| 4 | `PENDING` | None of the above |
+
+- If a Job without a Reversed Video is removed from the cluster, its Video reads `PENDING` again.
+- `GET /api/videos` lists Videos by Submission time, newest first.
+
+### Jobs
+
+- `GET /api/jobs` lists active Jobs only, each with `videoId`, State and `startedAt`.
+- Hand-run Jobs without a Video in the data directory are not listed.
+- `DELETE /api/jobs/{id}` stops a Job:
+  1. Writes a `CANCELLED` file in the Video's folder.
+  2. Removes the Kubernetes Job and its pods.
+
+## Env propertiese (backend) 
+
 | Property | Default | Meaning |
 |---|---|---|
 | `reverse.data-dir` | `~/reverse-webcam-data` | One folder per Video; must be under a directory shared with the VM |
 | `reverse.worker-image` | `reverse-worker:local` | Image the Worker runs |
 
-A Submission over 50 MB gets `413`, a file whose content type is not `video/*` gets `415`, an empty one `400`.
-
-The State is derived on each request: `CANCELLED` once the Video was stopped, otherwise `COMPLETED` once the Reversed Video exists, otherwise `FAILED` or `STARTED` as the Kubernetes Job reports, otherwise `PENDING`. So if a Job without a Reversed Video is removed from the cluster, its Video reads `PENDING` again. The list is ordered by Submission time, newest first. `/reversed` gets `404` for an unknown Video and `409` unless `COMPLETED`.
-
-`/api/jobs` lists active Jobs only (`videoId`, State, `startedAt`). `DELETE /api/jobs/{id}` stops one: it writes a `CANCELLED` file in the Video's folder, then removes the Kubernetes Job and its pods (`204`). It answers `404` if there is no active Job. Hand-run Jobs without a Video in the data directory are not listed. `./gradlew build` runs the tests and needs no cluster.
+`./gradlew build` runs the tests and needs no cluster.
 
 ## Frontend
 
@@ -158,16 +203,9 @@ ffplay "$DATA_DIR/$VIDEO_ID/reversed.webm"
 
 ## Runtime flows
 
-The API and the Worker never call each other. They share the data directory, and the API asks Kubernetes about the Job. A solid arrow is a request or action, a dashed arrow its response.
+The API and the Worker never call each other. They share the data directory, and the API asks Kubernetes about the Job. \
+A solid arrow is a request or action, a dashed arrow its response.
 
-| Colour | Meaning |
-|---|---|
-| Blue box | parts running on your machine (API, data directory) |
-| Orange box | parts inside Rancher Desktop (Kubernetes, Worker) |
-| Amber dotted lines | `alt` blocks: only one of the branches happens |
-| Red band | errors in the Submission diagram |
-| Orange band | the Worker's run |
-| Blue, green and orange bands | in the second and third diagrams, one per request |
 
 ### Submission and Reversal
 

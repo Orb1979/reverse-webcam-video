@@ -1,4 +1,5 @@
 # Hand-run version of the Kubernetes Job the API creates. Fill in with envsubst; see README.md.
+# The API backend  doese not use this file, it will use fabric8 jobBuilder
 apiVersion: batch/v1
 kind: Job
 metadata:
