@@ -142,11 +142,56 @@ The State is worked out on each request. The first match wins:
 
 `./gradlew build` runs the tests and needs no cluster.
 
-## Frontend
+## Backend layers
 
-The dev server passes `/api` on to the API. Browsers allow the camera only on `localhost` or HTTPS. Takes are held in the page's memory until you submit one, so reloading discards them. The Videos view lists every Video, refreshes while any is unfinished and plays Reversed Videos. The Jobs view lists active Jobs every 2 seconds and can Stop each one.
+The backend has four packages: `presentation`, `application`, `domain` and `infrastructure`. The diagrams use Videos as the example.
 
-`npm test` runs the page tests against a mocked API; `npm run build` type-checks and builds.
+### Code flow
+
+Who calls whom while the app runs:
+
+```mermaid
+flowchart LR
+    C[VideoController<br/><i>presentation</i>] --> S[VideoServiceImpl<br/><i>application</i>]
+    S --> R[VideoRepositoryImpl<br/><i>infrastructure</i>]
+    S --> K[KubernetesVideoReverser<br/><i>infrastructure</i>]
+    S --> V[Video<br/><i>domain</i>]
+    R --> D[(Data directory)]
+    K --> J[Kubernetes]
+```
+
+### Dependency direction
+
+Which layer knows about which in the source code:
+
+```mermaid
+%%{init: {'class': {'hideEmptyMembersBox': true}}}%%
+classDiagram
+    direction TB
+    class presentation
+    class application
+    class domain {
+        defines the interfaces
+    }
+    class infrastructure {
+        implements the interfaces
+    }
+    presentation --> application
+    application --> domain
+    domain <-- infrastructure
+```
+
+All arrows lead towards `domain`, which depends on no other layer.
+
+How the direction is reversed: 
+
+presentation ──▶ application ──▶ domain ◀── infrastructure 
+
+Without an interface:  
+application ──uses──▶ infrastructure 
+
+With an interface:
+application ──uses──▶ VideoReverser (domain) ◀──implements── infrastructure
 
 ## Worker
 
