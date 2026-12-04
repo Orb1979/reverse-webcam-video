@@ -13,17 +13,17 @@ import org.springframework.stereotype.Service;
 @Service
 class VideoServiceImpl implements VideoService {
 
-    private final VideoRepository videos;
-    private final VideoReverser reverser;
+    private final VideoRepository videoRepository;
+    private final VideoReverser videoReverser;
 
-    VideoServiceImpl(VideoRepository videos, VideoReverser reverser) {
-        this.videos = videos;
-        this.reverser = reverser;
+    VideoServiceImpl(VideoRepository videoRepository, VideoReverser videoReverser) {
+        this.videoRepository = videoRepository;
+        this.videoReverser = videoReverser;
     }
 
     @Override
     public VideoDto submit(InputStream take) throws IOException {
-        Video video = videos.create(take);
+        Video video = videoRepository.create(take);
         startReversal(video.id());
         return toDto(video);
     }
@@ -35,7 +35,7 @@ class VideoServiceImpl implements VideoService {
 
     @Override
     public List<VideoDto> list() throws IOException {
-        return videos.findAll().stream().map(this::toDto).toList();
+        return videoRepository.findAll().stream().map(this::toDto).toList();
     }
 
     @Override
@@ -49,25 +49,25 @@ class VideoServiceImpl implements VideoService {
         if (!video.isCompleted()) {
             throw new VideoNotCompletedException(id);
         }
-        return videos.reversedVideo(id);
+        return videoRepository.reversedVideo(id);
     }
 
     private Video find(String id) {
-        return videos.findById(id).orElseThrow(() -> new VideoNotFoundException(id));
+        return videoRepository.findById(id).orElseThrow(() -> new VideoNotFoundException(id));
     }
 
-    /** A Video without a Worker would stay PENDING forever, so it is not kept. */
+    /** A Video without a Worker would stay PENDING forever, so we delete it  */
     private void startReversal(String id) throws IOException {
         try {
-            reverser.start(id);
+            videoReverser.start(id);
         } catch (RuntimeException e) {
-            videos.delete(id);
+            videoRepository.delete(id);
             throw e;
         }
     }
 
     private VideoDto toDto(Video video) {
-        State state = video.state(() -> reverser.workerState(video.id()));
+        State state = video.state(() -> videoReverser.workerState(video.id()));
         String reversedUrl = state == State.COMPLETED ? "/api/videos/" + video.id() + "/reversed" : null;
         return new VideoDto(video.id(), state, reversedUrl);
     }
