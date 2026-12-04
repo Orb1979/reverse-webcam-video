@@ -16,20 +16,20 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/jobs")
 class JobController {
 
-    private final JobService jobs;
+    private final JobService jobService;
 
-    JobController(JobService jobs) {
-        this.jobs = jobs;
+    JobController(JobService jobService) {
+        this.jobService = jobService;
     }
 
     @GetMapping
     List<JobDto> list() {
-        return jobs.list();
+        return jobService.list();
     }
 
     @DeleteMapping("/{videoId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void stop(@PathVariable String videoId) throws IOException {
-        jobs.stop(videoId);
+        jobService.stop(videoId);
     }
 }

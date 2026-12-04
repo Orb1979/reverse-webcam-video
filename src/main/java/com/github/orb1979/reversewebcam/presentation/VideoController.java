@@ -26,15 +26,15 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/videos")
 class VideoController {
 
-    private final VideoService videos;
+    private final VideoService videoService;
 
-    VideoController(VideoService videos) {
-        this.videos = videos;
+    VideoController(VideoService videoService) {
+        this.videoService = videoService;
     }
 
     @GetMapping
     List<VideoDto> list(@RequestParam(required = false) State state) throws IOException {
-        return state == null ? videos.list() : videos.list(state);
+        return state == null ? videoService.list() : videoService.list(state);
     }
 
     @GetMapping("/{id}/reversed")
@@ -42,19 +42,19 @@ class VideoController {
         // A Resource body lets Spring answer the range requests a video player makes when seeking.
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("video/webm"))
-                .body(new FileSystemResource(videos.reversedVideo(id)));
+                .body(new FileSystemResource(videoService.reversedVideo(id)));
     }
 
     @GetMapping("/{id}")
     VideoDto get(@PathVariable String id) {
-        return videos.get(id);
+        return videoService.get(id);
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<VideoDto> submit(@RequestPart("file") MultipartFile file) throws IOException {
         requireVideoFile(file);
         try (InputStream take = file.getInputStream()) {
-            VideoDto video = videos.submit(take);
+            VideoDto video = videoService.submit(take);
             return ResponseEntity.created(URI.create("/api/videos/" + video.id())).body(video);
         }
     }
